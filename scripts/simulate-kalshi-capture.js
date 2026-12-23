@@ -5,7 +5,7 @@
 // messages and uses only information observed by each decision timestamp.
 const fs = require('fs');
 const path = require('path');
-const readline = require('readline');
+const { openCaptureLines, captureStem } = require('../lib/capture-file');
 const { finished } = require('stream/promises');
 const { KalshiCaptureReplay } = require('../lib/kalshi-capture-replay');
 const { estimateTakerFeeDollars, expectedValuePerContract } = require('../lib/kalshi-economics');
@@ -91,7 +91,7 @@ function fillAtAsk(levels, contracts) {
 }
 
 function usage() {
-  return `Offline real-capture paper simulation (no orders are sent).\n\nUsage:\n  node scripts/simulate-kalshi-capture.js <capture.jsonl> [--trades <file>] [--summary <file>]\n`;
+  return `Offline real-capture paper simulation (no orders are sent).\n\nUsage:\n  node scripts/simulate-kalshi-capture.js <capture.jsonl[.gz]> [--trades <file>] [--summary <file>]\n`;
 }
 
 function parseArgs(argv) {
@@ -110,7 +110,7 @@ function parseArgs(argv) {
   }
   if (!input) throw new Error('Provide a capture JSONL file');
   const resolvedInput = path.resolve(input);
-  const stem = resolvedInput.replace(/\.jsonl$/i, '');
+  const stem = captureStem(resolvedInput);
   return {
     help: false,
     input: resolvedInput,
@@ -132,8 +132,8 @@ function blankStats() {
 async function simulate({ input, tradesPath, summaryPath, options = {} }) {
   const config = { ...DEFAULTS, ...options };
   const resolvedInput = path.resolve(input);
-  const resolvedTrades = path.resolve(tradesPath || `${resolvedInput.replace(/\.jsonl$/i, '')}.paper-trades.jsonl`);
-  const resolvedSummary = path.resolve(summaryPath || `${resolvedInput.replace(/\.jsonl$/i, '')}.paper-summary.json`);
+  const resolvedTrades = path.resolve(tradesPath || `${captureStem(resolvedInput)}.paper-trades.jsonl`);
+  const resolvedSummary = path.resolve(summaryPath || `${captureStem(resolvedInput)}.paper-summary.json`);
   if ([resolvedInput].includes(resolvedTrades) || [resolvedInput].includes(resolvedSummary) || resolvedTrades === resolvedSummary) {
     throw new Error('Simulation outputs must not overwrite the input or each other');
   }
@@ -227,8 +227,8 @@ async function simulate({ input, tradesPath, summaryPath, options = {} }) {
     }
   };
 
-  const source = fs.createReadStream(resolvedInput, { encoding: 'utf8' });
-  const lines = readline.createInterface({ input: source, crlfDelay: Infinity });
+
+  const lines = openCaptureLines(resolvedInput);
   let lineNumber = 0;
   try {
     for await (const line of lines) {
@@ -279,7 +279,7 @@ async function simulate({ input, tradesPath, summaryPath, options = {} }) {
         if (output.type === 'replay_quote') processQuote(output);
       }
     }
-    await finished(source);
+    await finished(lines.captureInput);
   } finally {
     tradesStream.end();
     await finished(tradesStream);
@@ -332,7 +332,7 @@ async function main() {
       sequence_gaps: summary.replay.sequenceGaps,
       valid_books_at_end: summary.validBooksAtEnd,
       trades_file: summary.outputs.trades,
-      summary_file: path.resolve(args.summaryPath || `${args.input.replace(/\.jsonl$/i, '')}.paper-summary.json`),
+      summary_file: path.resolve(args.summaryPath || `${captureStem(args.input)}.paper-summary.json`),
     }, null, 2));
   } catch (error) { console.error(error.stack || error.message); process.exitCode = 1; }
 }

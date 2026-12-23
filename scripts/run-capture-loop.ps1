@@ -27,11 +27,19 @@ if (-not (Test-Path (Join-Path $repo $keyPath)) -and -not (Test-Path $keyPath)) 
     exit 2
 }
 
+# A terminal opened before Node.js was installed may not have it on PATH yet.
+$node = (Get-Command node -ErrorAction SilentlyContinue).Source
+if (-not $node -and (Test-Path "$env:ProgramFiles\nodejs\node.exe")) { $node = "$env:ProgramFiles\nodejs\node.exe" }
+if (-not $node) {
+    Write-Host 'Node.js not found. Install it with: winget install OpenJS.NodeJS.LTS' -ForegroundColor Red
+    exit 2
+}
+
 $run = 0
 while ($true) {
     $run++
     Write-Host "`n=== Capture run $run starting $(Get-Date -Format s) ===" -ForegroundColor Cyan
-    node scripts/capture-kalshi-history.js
+    & $node scripts/capture-kalshi-history.js
     $code = $LASTEXITCODE
     if ($code -eq 2) {
         Write-Host 'Capture reported a configuration problem (exit 2). Fix .env or the key file, then start again.' -ForegroundColor Red

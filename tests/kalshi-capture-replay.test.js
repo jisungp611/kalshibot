@@ -120,3 +120,19 @@ test('CLI replay streams capture files, reports malformed rows, and writes separ
   assert.equal(savedSummary.stats.malformedRecords, 1);
   assert.equal(savedSummary.valid_books_at_end.length, 0);
 });
+
+test('CLI replay reads gzip-compressed captures', async () => {
+  const zlib = require('node:zlib');
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'kalshi-replay-gz-'));
+  const input = path.join(directory, 'capture.jsonl.gz');
+  const records = [snapshot('MKT-A', 4, 10), delta('MKT-A', 4, 11, 'yes', '0.4200', '-2')];
+  await fs.writeFile(input, zlib.gzipSync(`${records.map(value => JSON.stringify(value)).join('\n')}\n`));
+
+  const summary = await replay({
+    inputs: [input],
+    quotesPath: path.join(directory, 'capture.replay-quotes.jsonl'),
+    summaryPath: path.join(directory, 'capture.replay-summary.json'),
+  });
+  assert.equal(summary.stats.acceptedDeltas, 1);
+  assert.equal(summary.stats.malformedRecords, 0);
+});

@@ -23,7 +23,7 @@ Use a dedicated Railway service for capture. The repository's web service can ke
    | `KALSHI_API_BASE` | `https://external-api.kalshi.com` |
    | `CAPTURE_SERIES_TICKER` | `KXBTC15M` |
    | `CAPTURE_BINANCE_SYMBOL` | `btcusdt` |
-   | `CAPTURE_MAX_BYTES` | `134217728` (128 MiB per run) |
+   | `CAPTURE_MAX_BYTES` | `2147483648` (2 GiB of data per run before gzip; roughly 100–200 MB on the volume) |
    | `CAPTURE_DISK_RESERVE_BYTES` | `67108864` (64 MiB reserved) |
    | `CAPTURE_MAX_QUEUED_BYTES` | `4194304` (4 MiB write queue) |
 
