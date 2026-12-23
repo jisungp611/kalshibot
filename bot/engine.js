@@ -7,6 +7,7 @@ const Strategy = require('./strategy');
 const TrendIndicator = require('./trend');
 const OrderManager = require('./order-manager');
 const AnalyticsDB = require('./db');
+const { parseMarketPrices } = require('../lib/kalshi-market-prices');
 
 class BotEngine {
   constructor(config) {
@@ -161,15 +162,7 @@ class BotEngine {
           title: m.title,
           openTime,
           closeTime,
-          yesBid: m.yes_bid / 100,
-          yesAsk: m.yes_ask / 100,
-          noBid: m.no_bid / 100,
-          noAsk: m.no_ask / 100,
-          yesBidCents: m.yes_bid,
-          yesAskCents: m.yes_ask,
-          noBidCents: m.no_bid,
-          noAskCents: m.no_ask,
-          lastPrice: m.last_price / 100,
+          ...parseMarketPrices(m),
           minutesUntilClose: Math.floor((closeTime - now) / 60000),
           secondsUntilClose: Math.floor((closeTime - now) / 1000),
           status: m.status,

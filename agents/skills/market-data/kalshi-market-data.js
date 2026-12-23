@@ -10,6 +10,7 @@
 
 const BaseSkill = require('../../core/base-skill');
 const KalshiClient = require('../../../bot/kalshi');
+const { parseMarketPrices } = require('../../../lib/kalshi-market-prices');
 
 class KalshiMarketData extends BaseSkill {
   constructor() {
@@ -131,15 +132,7 @@ class KalshiMarketData extends BaseSkill {
           title: m.title,
           openTime: new Date(m.open_time).getTime(),
           closeTime,
-          yesBid: m.yes_bid / 100,
-          yesAsk: m.yes_ask / 100,
-          noBid: m.no_bid / 100,
-          noAsk: m.no_ask / 100,
-          yesBidCents: m.yes_bid,
-          yesAskCents: m.yes_ask,
-          noBidCents: m.no_bid,
-          noAskCents: m.no_ask,
-          lastPrice: m.last_price / 100,
+          ...parseMarketPrices(m),
           feeMultiplier: m.fee_multiplier == null || !Number.isFinite(Number(m.fee_multiplier)) ? 1 : Number(m.fee_multiplier),
           minutesUntilClose: Math.floor((closeTime - now) / 60000),
           secondsUntilClose: Math.floor((closeTime - now) / 1000),
