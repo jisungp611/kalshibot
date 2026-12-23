@@ -9,13 +9,22 @@ const WebSocket = require('ws');
 const KalshiClient = require('../bot/kalshi');
 const { normalizeSnapshot, applyDelta, executableQuotes, hasSequenceGap } = require('../lib/kalshi-orderbook');
 const { KalshiSubscriptionManager } = require('../lib/kalshi-subscriptions');
+const { binanceEndpoints, bookTickerUrl, isGeoBlocked } = require('../lib/binance-endpoints');
+const { compactQuotes, createQuoteThrottle } = require('../lib/capture-quotes');
+const { createCaptureWriter } = require('../lib/capture-file');
 
 const seriesTicker = process.env.CAPTURE_SERIES_TICKER || process.env.SERIES_TICKER || 'KXBTC15M';
 const binanceSymbol = (process.env.CAPTURE_BINANCE_SYMBOL || 'btcusdt').toLowerCase();
 const intervalMs = Math.max(1000, Number(process.env.CAPTURE_DISCOVERY_INTERVAL_MS || 10000));
 const outputDir = path.resolve(process.env.CAPTURE_OUTPUT_DIR || './data/captures');
 const stopAfterMinutes = Number(process.env.CAPTURE_DURATION_MINUTES || 0);
-const requestedMaxBytes = Number(process.env.CAPTURE_MAX_BYTES || 128 * 1024 * 1024);
+// gzip by default: Kalshi BTC books can send ~900 deltas/s, which is tens of
+// GB a day uncompressed. CAPTURE_MAX_BYTES counts uncompressed bytes, so the
+// file on disk is several times smaller than the limit.
+const compressOutput = !/^(0|false|no)$/i.test(String(process.env.CAPTURE_COMPRESS || 'true'));
+const requestedMaxBytes = Number(process.env.CAPTURE_MAX_BYTES || (compressOutput ? 2048 : 128) * 1024 * 1024);
+const quoteDepth = Math.max(1, Number(process.env.CAPTURE_QUOTE_DEPTH || 5));
+const quoteHeartbeatMs = Math.max(0, Number(process.env.CAPTURE_QUOTE_HEARTBEAT_MS || 1000));
 const reserveBytes = Number(process.env.CAPTURE_DISK_RESERVE_BYTES || 64 * 1024 * 1024);
 const maxQueuedBytes = Number(process.env.CAPTURE_MAX_QUEUED_BYTES || 4 * 1024 * 1024);
 const startTime = Date.now();
@@ -39,8 +48,9 @@ try { client.loadPrivateKey(); } catch (error) {
 
 fs.mkdirSync(outputDir, { recursive: true });
 const runId = new Date().toISOString().replace(/[:.]/g, '-');
-const outputPath = path.join(outputDir, `kalshi-${seriesTicker}-${runId}.jsonl`);
-const output = fs.createWriteStream(outputPath, { flags: 'wx' });
+const outputPath = path.join(outputDir, `kalshi-${seriesTicker}-${runId}.jsonl${compressOutput ? '.gz' : ''}`);
+const output = createCaptureWriter(outputPath);
+const quoteThrottle = createQuoteThrottle({ heartbeatMs: quoteHeartbeatMs });
 const requestedBudget = Number.isFinite(requestedMaxBytes) && requestedMaxBytes > 0
   ? requestedMaxBytes : 128 * 1024 * 1024;
 const diskReserve = Number.isFinite(reserveBytes) && reserveBytes >= 0
@@ -70,6 +80,8 @@ let kalshiWs;
 let binanceWs;
 let kalshiRetryMs = 1000;
 let binanceRetryMs = 1000;
+const binanceEndpointList = binanceEndpoints(process.env);
+let binanceEndpointIndex = 0;
 let nextCommandId = 1;
 let bookSid = null;
 let tradeSid = null;
@@ -221,6 +233,7 @@ function connectKalshi() {
     const ticker = message.msg?.market_ticker;
     if (message.type === 'orderbook_snapshot' && ticker) {
       bookStates.set(ticker, normalizeSnapshot(message));
+      quoteThrottle.forget(ticker); // fresh book: next quote is always written
       if (Number.isInteger(message.sid) && Number.isInteger(message.seq)) lastSequences.set(message.sid, message.seq);
     } else if (message.type === 'orderbook_delta' && ticker) {
       const previous = lastSequences.get(message.sid);
@@ -237,7 +250,12 @@ function connectKalshi() {
         }
       }
       if (Number.isInteger(message.seq)) lastSequences.set(message.sid, message.seq);
-      if (bookStates.has(ticker)) writeEvent('derived_quote', { ticker, quotes: executableQuotes(bookStates.get(ticker)), book_seq: message.seq }, message.msg?.ts_ms || null, receivedAt);
+      if (bookStates.has(ticker)) {
+        const quotes = compactQuotes(executableQuotes(bookStates.get(ticker)), quoteDepth);
+        if (quoteThrottle.shouldEmit(ticker, quotes, receivedAt)) {
+          writeEvent('derived_quote', { ticker, quotes, book_seq: message.seq, depth_levels: quoteDepth }, message.msg?.ts_ms || null, receivedAt);
+        }
+      }
     }
     const sourceTs = Number(message.msg?.ts_ms) || (message.msg?.created_time ? Date.parse(message.msg.created_time) : null);
     writeEvent('kalshi_ws', message, Number.isFinite(sourceTs) ? sourceTs : null, receivedAt);
@@ -259,11 +277,12 @@ function connectKalshi() {
 
 function connectBinance() {
   if (stopping) return;
-  const url = `wss://stream.binance.com:9443/ws/${binanceSymbol}@bookTicker`;
+  const endpoint = binanceEndpointList[binanceEndpointIndex];
+  const url = bookTickerUrl(endpoint, binanceSymbol);
   binanceWs = new WebSocket(url);
   binanceWs.on('open', () => {
     binanceRetryMs = 1000;
-    writeEvent('connection', { service: 'binance', status: 'connected', symbol: binanceSymbol });
+    writeEvent('connection', { service: 'binance', status: 'connected', symbol: binanceSymbol, exchange: endpoint.exchange, url });
   });
   binanceWs.on('message', raw => {
     const receivedAt = Date.now();
@@ -272,7 +291,7 @@ function connectBinance() {
       const bid = Number(message.b), ask = Number(message.a);
       if (!(bid > 0 && ask >= bid)) return;
       const sourceTs = Number(message.E || message.T || receivedAt);
-      const quote = { symbol: message.s || binanceSymbol.toUpperCase(), bid, ask, bid_size: Number(message.B), ask_size: Number(message.A) };
+      const quote = { symbol: message.s || binanceSymbol.toUpperCase(), exchange: endpoint.exchange, bid, ask, bid_size: Number(message.B), ask_size: Number(message.A) };
       binancePrices.push({ sourceTsMs: sourceTs, bid, ask });
       const oldest = receivedAt - 120000;
       binancePrices = binancePrices.filter(item => item.sourceTsMs >= oldest).slice(-5000);
@@ -281,9 +300,23 @@ function connectBinance() {
       writeEvent('parse_error', { service: 'binance', error: error.message }, null, receivedAt);
     }
   });
-  binanceWs.on('error', error => writeEvent('connection_error', { service: 'binance', error: error.message }));
+  let switchEndpoint = false;
+  binanceWs.on('error', error => {
+    writeEvent('connection_error', { service: 'binance', exchange: endpoint.exchange, error: error.message });
+    if (isGeoBlocked(error) && binanceEndpointIndex < binanceEndpointList.length - 1) switchEndpoint = true;
+  });
   binanceWs.on('close', (code, reason) => {
-    writeEvent('connection', { service: 'binance', status: 'disconnected', code, reason: reason.toString() });
+    writeEvent('connection', { service: 'binance', status: 'disconnected', exchange: endpoint.exchange, code, reason: reason.toString() });
+    if (!stopping && switchEndpoint) {
+      // Blocked in this location: move on for good, and connect right away.
+      binanceEndpointIndex += 1;
+      const next = binanceEndpointList[binanceEndpointIndex];
+      writeEvent('connection', { service: 'binance', status: 'endpoint_switched', from: endpoint.exchange, to: next.exchange, reason: 'geo_blocked' });
+      console.log(`Binance ${endpoint.exchange} is blocked from this location; switching to ${next.exchange}.`);
+      binanceRetryMs = 1000;
+      setImmediate(connectBinance);
+      return;
+    }
     if (!stopping) {
       const delay = binanceRetryMs;
       binanceRetryMs = Math.min(binanceRetryMs * 2, 30000);
@@ -365,11 +398,11 @@ async function main() {
     stopCapture('disk_reserve_reached');
     return;
   }
-  console.log(`Capturing ${seriesTicker} event markets and ${binanceSymbol.toUpperCase()} reference quotes to ${outputPath} (max ${diskBudget} bytes)`);
+  console.log(`Capturing ${seriesTicker} event markets and ${binanceSymbol.toUpperCase()} reference quotes to ${outputPath} (max ${diskBudget} bytes of data${compressOutput ? ', gzip-compressed on disk' : ''})`);
   console.log('Data-only: this process has no order-placement or cancellation calls. Press Ctrl+C to stop.');
   process.on('SIGINT', () => stopCapture('requested'));
   process.on('SIGTERM', () => stopCapture('requested'));
-  writeEvent('capture_started', { series_ticker: seriesTicker, binance_symbol: binanceSymbol, interval_ms: intervalMs });
+  writeEvent('capture_started', { series_ticker: seriesTicker, binance_symbol: binanceSymbol, interval_ms: intervalMs, compressed: compressOutput, quote_depth: quoteDepth, quote_heartbeat_ms: quoteHeartbeatMs });
   if (stopping) return;
   connectKalshi();
   connectBinance();

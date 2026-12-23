@@ -3,8 +3,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const readline = require('readline');
 const { once } = require('events');
+const { openCaptureLines, captureStem } = require('../lib/capture-file');
 const { finished } = require('stream/promises');
 const { KalshiCaptureReplay } = require('../lib/kalshi-capture-replay');
 
@@ -12,7 +12,7 @@ function usage() {
   return `Replay captured Kalshi JSONL without connecting to an exchange or placing orders.
 
 Usage:
-  node scripts/replay-kalshi-capture.js <capture.jsonl> [more-captures.jsonl ...]
+  node scripts/replay-kalshi-capture.js <capture.jsonl[.gz]> [more-captures ...]
     [--quotes <replay-quotes.jsonl>] [--summary <replay-summary.json>]
 
 Input files are processed in the order supplied. For rotated captures, pass files
@@ -40,7 +40,7 @@ function parseArgs(argv) {
   }
   if (!inputs.length) throw new Error('Provide at least one capture JSONL file');
   const first = path.resolve(inputs[0]);
-  const stem = first.replace(/\.jsonl$/i, '');
+  const stem = captureStem(first);
   return {
     help: false,
     inputs: inputs.map(file => path.resolve(file)),
@@ -75,8 +75,7 @@ async function replay(options) {
   let lineCount = 0;
   try {
     for (const input of options.inputs) {
-      const source = fs.createReadStream(input, { encoding: 'utf8' });
-      const lines = readline.createInterface({ input: source, crlfDelay: Infinity });
+      const lines = openCaptureLines(input);
       lineCount = 0;
       for await (const line of lines) {
         lineCount += 1;
@@ -90,7 +89,7 @@ async function replay(options) {
         }
         for (const output of engine.consume(record)) await writeJsonLine(quotes, output);
       }
-      await finished(source);
+      await finished(lines.captureInput);
     }
   } finally {
     quotes.end();

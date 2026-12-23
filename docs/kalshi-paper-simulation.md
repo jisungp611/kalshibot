@@ -3,7 +3,7 @@
 Run the simulator against a capture after it has been saved to the Railway volume:
 
 ```bash
-npm run capture:simulate -- /data/captures/<capture-file>.jsonl
+npm run capture:simulate -- /data/captures/<capture-file>.jsonl.gz
 ```
 
 It reconstructs books only from valid snapshots and contiguous deltas, then checks the existing directional BTC strategy at observed Kalshi book updates. It uses Binance midpoint observations available at the decision time, and requires a recorded BTC reference close to market open. It makes no exchange connection and sends no orders.

@@ -13,7 +13,7 @@ node scripts/replay-kalshi-capture.js \
   --summary data/replay/summary.json
 ```
 
-If output paths are omitted, the tool writes `.replay-quotes.jsonl` and `.replay-summary.json` beside the first input. It streams input rows and quote output, so memory use does not grow with capture size. Output paths are checked against input paths to avoid overwriting source captures.
+If output paths are omitted, the tool writes `.replay-quotes.jsonl` and `.replay-summary.json` beside the first input. Inputs may be plain `.jsonl` or gzip `.jsonl.gz` captures. It streams input rows and quote output, so memory use does not grow with capture size. Output paths are checked against input paths to avoid overwriting source captures.
 
 ## Replay rules
 
