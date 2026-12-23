@@ -37,11 +37,13 @@ Binance's global stream refuses connections from some locations, including the U
 
 ### Each run has a size limit
 
-A run stops cleanly after `CAPTURE_MAX_BYTES` (default 128 MiB), or when free disk falls to `CAPTURE_DISK_RESERVE_BYTES`. For collection over days or weeks, restart it automatically: each restart writes a new file. On Railway, set the restart policy to **Always** (see the Railway guide). Locally, run it in a loop, for example in PowerShell:
+A run stops cleanly after `CAPTURE_MAX_BYTES` (default 128 MiB), or when free disk falls to `CAPTURE_DISK_RESERVE_BYTES`. For collection over days or weeks, restart it automatically: each restart writes a new file. On Railway, set the restart policy to **Always** (see the Railway guide). On Windows, use the included loop script. It checks `.env` and the key file first, starts a new run after each clean stop, retries after other failures, and stops on configuration errors:
 
 ```powershell
-while ($true) { npm run capture:markets; Start-Sleep -Seconds 5 }
+powershell -ExecutionPolicy Bypass -File scripts\run-capture-loop.ps1
 ```
+
+On macOS or Linux: `while true; do npm run capture:markets || sleep 55; sleep 5; done`
 
 `CAPTURE_DURATION_MINUTES=0` means keep running until stopped. When running locally, keep the computer awake and process running for continuous coverage. For a cloud worker, follow [the Railway deployment guide](railway-market-capture.md). The collector reconnects to both WebSockets after disconnects and records connection errors and gaps.
 
