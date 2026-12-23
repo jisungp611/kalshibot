@@ -20,14 +20,22 @@ const { Server } = require('socket.io');
 const path = require('path');
 const { MasterAgent } = require('./agents');
 const { resolveTradingMode, describeTradingMode } = require('./lib/trading-mode');
+const {
+  resolveDashboardAuth,
+  requireDashboardAuth,
+  socketAllowRequest,
+  socketRequireToken,
+} = require('./lib/dashboard-auth');
 
 const PORT = process.env.PORT || 3333;
 
-// Resolve the trading mode up front so a bad or unconfirmed mode fails at
-// boot, not when the dashboard toggle is pressed. Defaults to paper.
+// Resolve the trading mode and dashboard access up front so bad settings
+// fail at boot, not when the dashboard toggle is pressed.
 let tradingMode;
+let dashboardAuth;
 try {
   tradingMode = resolveTradingMode(process.env);
+  dashboardAuth = resolveDashboardAuth(process.env);
 } catch (err) {
   console.error(`[Server] ${err.message}`);
   process.exit(1);
@@ -81,20 +89,24 @@ const config = {
 // Express + Socket.io
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, {
-  cors: { origin: '*' },
-});
+// No CORS: only the dashboard served from this origin may connect, and every
+// connection must carry the dashboard token.
+const io = new Server(server, { allowRequest: socketAllowRequest });
+io.use(socketRequireToken(dashboardAuth.token));
 
-// Serve static UI
+// Serve static UI (contains no secrets; data comes from protected routes)
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Create the MasterAgent
 const agent = new MasterAgent(config);
 
-// Health check
+// Health check (unauthenticated, reveals nothing sensitive)
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', uptime: process.uptime(), botRunning: agent.running, tradingMode: tradingMode.mode });
+  res.json({ status: 'ok' });
 });
+
+// Everything else under /api needs the dashboard token
+app.use('/api', requireDashboardAuth(dashboardAuth.token));
 
 // Bot control: start/stop
 app.post('/api/bot/start', (req, res) => {
@@ -123,7 +135,7 @@ app.post('/api/bot/stop', (req, res) => {
 });
 
 app.get('/api/bot/status', (req, res) => {
-  res.json({ running: agent.running });
+  res.json({ running: agent.running, tradingMode: tradingMode.mode });
 });
 
 // API: get current state
@@ -206,11 +218,17 @@ io.on('connection', (socket) => {
 });
 
 // Start server, then agent
-server.listen(PORT, () => {
+server.listen(PORT, dashboardAuth.host, () => {
   console.log(`\n  KALSHIBOT MISSION CONTROL (Agentic Architecture)`);
   console.log(`  Mode:       ${describeTradingMode(tradingMode)}`);
-  console.log(`  Dashboard:  http://localhost:${PORT}`);
-  console.log(`  Skills API: http://localhost:${PORT}/api/skills`);
+  console.log(`  Listening:  ${dashboardAuth.host}:${PORT}`);
+  if (dashboardAuth.generated) {
+    // One-time token for this run; the dashboard saves it from the link.
+    console.log(`  Dashboard:  http://localhost:${PORT}/#token=${dashboardAuth.token}`);
+    console.log('              (new token each start; set DASHBOARD_TOKEN in .env to keep one)');
+  } else {
+    console.log(`  Dashboard:  http://localhost:${PORT} (token from DASHBOARD_TOKEN)`);
+  }
   console.log(`  Config: ${config.SERIES_TICKER} | MinEdge=${config.MIN_EDGE}% | MinDiv=${config.MIN_DIVERGENCE}% | MaxPos=$${config.MAX_POSITION_SIZE}\n`);
 
   // Bot does NOT auto-start — user controls via dashboard toggle

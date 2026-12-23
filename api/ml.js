@@ -6,7 +6,11 @@
 const mlPipeline = require('../lib/ml-pipeline');
 const supabase = require('../lib/supabase');
 
+const { checkServerlessAuth } = require('../lib/dashboard-auth');
+
 module.exports = async (req, res) => {
+  if (!checkServerlessAuth(req, res)) return;
+
   supabase.initialize();
 
   const status = mlPipeline.describe();

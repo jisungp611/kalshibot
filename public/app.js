@@ -1,6 +1,55 @@
 // KALSHIBOT Mission Control - Frontend
 
-const socket = io();
+// ========== Dashboard token ==========
+// The server prints a link like http://localhost:3333/#token=... on start.
+// Save the token from the link, then remove it from the address bar.
+const TOKEN_KEY = 'kalshibot_dashboardToken';
+
+function readStoredToken() {
+  try { return localStorage.getItem(TOKEN_KEY) || ''; } catch (e) { return ''; }
+}
+
+function storeToken(token) {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch (e) { /* storage disabled: token lasts for this page only */ }
+}
+
+let dashboardToken = (() => {
+  const match = window.location.hash.match(/(?:^#|&)token=([^&]+)/);
+  if (match) {
+    const fromLink = decodeURIComponent(match[1]);
+    storeToken(fromLink);
+    history.replaceState(null, '', window.location.pathname + window.location.search);
+    return fromLink;
+  }
+  return readStoredToken();
+})();
+
+function askForToken(reason) {
+  const entered = window.prompt(`${reason}\n\nPaste the dashboard token (shown in the server console, or DASHBOARD_TOKEN in .env):`);
+  dashboardToken = (entered || '').trim();
+  storeToken(dashboardToken);
+  return dashboardToken;
+}
+
+if (!dashboardToken) askForToken('This dashboard needs its access token.');
+
+function authFetch(url, options = {}) {
+  const headers = { ...(options.headers || {}), Authorization: `Bearer ${dashboardToken}` };
+  return fetch(url, { ...options, headers });
+}
+
+// The token is read on every (re)connect attempt, so a newly entered token
+// takes effect without reloading.
+const socket = io({ auth: (cb) => cb({ token: dashboardToken }) });
+
+socket.on('connect_error', (err) => {
+  if (err && err.message === 'unauthorized') {
+    if (askForToken('The dashboard token was rejected.')) socket.connect();
+  }
+});
 
 // ========== State ==========
 let state = {
@@ -455,7 +504,12 @@ toggleBtn.addEventListener('click', async () => {
   toggleLabel.textContent = botRunning ? 'STOPPING...' : 'STARTING...';
   try {
     const endpoint = botRunning ? '/api/bot/stop' : '/api/bot/start';
-    const res = await fetch(endpoint, { method: 'POST' });
+    const res = await authFetch(endpoint, { method: 'POST' });
+    if (res.status === 401) {
+      updateToggleUI(botRunning);
+      askForToken('The dashboard token was rejected.');
+      return;
+    }
     const data = await res.json();
     if (data.status === 'error') {
       console.error('Bot toggle error:', data.message);
