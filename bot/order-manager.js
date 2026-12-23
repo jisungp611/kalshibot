@@ -41,11 +41,15 @@ class OrderManager {
    * Called by engine.executeSignal() after Kalshi returns order confirmation.
    */
   addPendingOrder(orderInfo) {
+    // Fills reported at placement have not been promoted yet: track them from
+    // zero so _processFill sees them as new. (Taker orders, and every paper
+    // order, fill immediately; without this they never became positions.)
+    const filledAtPlacement = orderInfo.fillCount || 0;
+    orderInfo.fillCount = 0;
     this.state.addPendingOrder(orderInfo);
 
-    // If the order was already (partially) filled at placement, process immediately
-    if (orderInfo.fillCount > 0) {
-      this._processFill(orderInfo, orderInfo.fillCount, 'placement');
+    if (filledAtPlacement > 0) {
+      this._processFill(orderInfo, filledAtPlacement, 'placement');
     }
   }
 

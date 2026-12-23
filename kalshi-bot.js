@@ -21,6 +21,7 @@ require('dotenv').config();
 const axios = require('axios');
 const crypto = require('crypto');
 const fs = require('fs');
+const { parseMarketPrices } = require('./lib/kalshi-market-prices');
 
 // Trading mode guard: this legacy bot talks to Kalshi directly and has no
 // paper mode, so it only runs with TRADING_MODE=demo, or live with confirmation.
@@ -199,16 +200,17 @@ async function discoverContracts() {
         openTime,
         closeTime,
         strikePrice: market.floor_strike,
-        yesBid: market.yes_bid,
-        yesAsk: market.yes_ask,
-        noBid: market.no_bid,
-        noAsk: market.no_ask,
-        lastPrice: market.last_price,
+        // Cents, as this legacy discovery list has always used
+        yesBid: parseMarketPrices(market).yesBidCents,
+        yesAsk: parseMarketPrices(market).yesAskCents,
+        noBid: parseMarketPrices(market).noBidCents,
+        noAsk: parseMarketPrices(market).noAskCents,
+        lastPrice: parseMarketPrices(market).lastPrice,
         minutesUntilClose,
         isInTradingWindow,
       });
 
-      log(`Discovered: ${market.ticker} | Strike: $${market.floor_strike?.toFixed(2) || '?'} | YES ${market.yes_bid}/${market.yes_ask} | ${minutesUntilClose}m left`, 'SUCCESS');
+      log(`Discovered: ${market.ticker} | Strike: $${market.floor_strike?.toFixed(2) || '?'} | YES ${parseMarketPrices(market).yesBidCents}/${parseMarketPrices(market).yesAskCents}c | ${minutesUntilClose}m left`, 'SUCCESS');
     }
 
     // Merge: keep unexpired, add new
@@ -250,16 +252,8 @@ async function fetchKalshiMarket(ticker) {
       ticker: m.ticker,
       status: m.status,
       // Prices in cents (0-100), convert to probability (0-1)
-      yesBid: m.yes_bid / 100,
-      yesAsk: m.yes_ask / 100,
-      noBid: m.no_bid / 100,
-      noAsk: m.no_ask / 100,
-      lastPrice: m.last_price / 100,
+      ...parseMarketPrices(m),
       strikePrice: m.floor_strike,
-      yesBidCents: m.yes_bid,
-      yesAskCents: m.yes_ask,
-      noBidCents: m.no_bid,
-      noAskCents: m.no_ask,
     };
   } catch (error) {
     if (error.response?.status === 404) return null;

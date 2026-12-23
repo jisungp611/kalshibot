@@ -3,6 +3,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const { resolveTradingMode } = require('../lib/trading-mode');
 const PaperBroker = require('../lib/paper-broker');
+const { parseMarketPrices } = require('../lib/kalshi-market-prices');
 
 class KalshiClient {
   constructor(config, state) {
@@ -136,15 +137,7 @@ class KalshiClient {
         ticker: m.ticker,
         status: m.status,
         result: m.result,
-        yesBid: m.yes_bid / 100,
-        yesAsk: m.yes_ask / 100,
-        noBid: m.no_bid / 100,
-        noAsk: m.no_ask / 100,
-        lastPrice: m.last_price / 100,
-        yesBidCents: m.yes_bid,
-        yesAskCents: m.yes_ask,
-        noBidCents: m.no_bid,
-        noAskCents: m.no_ask,
+        ...parseMarketPrices(m),
         openTime: new Date(m.open_time).getTime(),
         closeTime: new Date(m.close_time).getTime(),
       };
