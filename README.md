@@ -20,6 +20,7 @@ Kalshibot exploits structural pricing inefficiencies between Binance spot BTC, P
 - [Real-Time Dashboard](#real-time-dashboard)
 - [Performance Metrics](#performance-metrics)
 - [Technical Stack](#technical-stack)
+- [Trading Modes](#trading-modes-paper-by-default)
 - [Getting Started](#getting-started)
 - [Configuration Reference](#configuration-reference)
 - [Disclaimer](#disclaimer)
@@ -511,6 +512,24 @@ ws ^8.18.0
 
 ---
 
+## Trading modes (paper by default)
+
+The bot starts in **paper mode** unless you say otherwise. Set `TRADING_MODE` in `.env`:
+
+| Mode | Market data | Orders | Money |
+|------|-------------|--------|-------|
+| `paper` (default) | Kalshi production | Simulated locally by `lib/paper-broker.js`; never sent to Kalshi | None |
+| `demo` | Kalshi demo exchange | Sent to `https://demo-api.kalshi.co` | Demo funds (needs demo API keys) |
+| `live` | Kalshi production | Sent to Kalshi | **Real** |
+
+- `live` also requires `LIVE_TRADING_CONFIRM=I-ACCEPT-REAL-MONEY-RISK`. Without it, or with an unknown mode, `npm start` refuses to boot.
+- Paper fills are immediate-or-cancel at the current top-of-book ask (buy) or bid (sell), charge the standard taker fee, and pay $1 per winning contract at settlement. Displayed depth is **not** checked, so paper results are optimistic for larger orders. The paper balance starts at `PAPER_STARTING_BALANCE` (default $100) and resets when the process restarts.
+- As a second safeguard, the Kalshi client in paper mode refuses any POST/DELETE to `/portfolio/` endpoints.
+- The legacy `npm run legacy` bot has no paper mode and only runs with `TRADING_MODE=demo` or confirmed `live`.
+- The capture script is pinned to paper mode because it only reads data.
+
+---
+
 ## Getting Started
 
 ### Prerequisites
@@ -555,6 +574,9 @@ The Mission Control dashboard will be available at `http://localhost:3333`.
 
 | Variable | Type | Default | Description |
 |----------|------|---------|-------------|
+| `TRADING_MODE` | string | `paper` | `paper`, `demo` or `live` (see [Trading Modes](#trading-modes-paper-by-default)) |
+| `PAPER_STARTING_BALANCE` | number | `100` | Simulated starting cash in paper mode |
+| `LIVE_TRADING_CONFIRM` | string | — | Must equal `I-ACCEPT-REAL-MONEY-RISK` for live mode |
 | `KALSHI_API_KEY` | string | *required* | Kalshi API public key |
 | `KALSHI_PRIVATE_KEY_PATH` | path | `./kalshi_private_key.pem` | Path to RSA private key for API signing |
 | `SERIES_TICKER` | string | `KXBTC15M` | Kalshi market series to trade |

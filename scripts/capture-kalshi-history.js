@@ -29,6 +29,7 @@ const config = {
   KALSHI_API_KEY: process.env.KALSHI_API_KEY,
   KALSHI_PRIVATE_KEY_PATH: process.env.KALSHI_PRIVATE_KEY_PATH || './kalshi_private_key.pem',
   KALSHI_API_BASE: process.env.KALSHI_API_BASE || 'https://external-api.kalshi.com',
+  TRADING_MODE: 'paper', // data-only: never sends orders
 };
 const client = new KalshiClient(config, {});
 try { client.loadPrivateKey(); } catch (error) {

@@ -19,14 +19,29 @@ const http = require('http');
 const { Server } = require('socket.io');
 const path = require('path');
 const { MasterAgent } = require('./agents');
+const { resolveTradingMode, describeTradingMode } = require('./lib/trading-mode');
 
 const PORT = process.env.PORT || 3333;
 
+// Resolve the trading mode up front so a bad or unconfirmed mode fails at
+// boot, not when the dashboard toggle is pressed. Defaults to paper.
+let tradingMode;
+try {
+  tradingMode = resolveTradingMode(process.env);
+} catch (err) {
+  console.error(`[Server] ${err.message}`);
+  process.exit(1);
+}
+
 // Build config from env
 const config = {
+  TRADING_MODE: tradingMode.mode,
+  LIVE_TRADING_CONFIRM: process.env.LIVE_TRADING_CONFIRM,
+  PAPER_STARTING_BALANCE: process.env.PAPER_STARTING_BALANCE,
   KALSHI_API_KEY: process.env.KALSHI_API_KEY,
   KALSHI_PRIVATE_KEY_PATH: process.env.KALSHI_PRIVATE_KEY_PATH || './kalshi_private_key.pem',
-  KALSHI_API_BASE: process.env.KALSHI_API_BASE || 'https://api.elections.kalshi.com',
+  // Leave unset to let TRADING_MODE pick the production or demo API.
+  KALSHI_API_BASE: process.env.KALSHI_API_BASE,
 
   POLYMARKET_GAMMA_API: 'https://gamma-api.polymarket.com',
   POLYMARKET_CLOB_API: 'https://clob.polymarket.com',
@@ -78,7 +93,7 @@ const agent = new MasterAgent(config);
 
 // Health check
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', uptime: process.uptime(), botRunning: agent.running });
+  res.json({ status: 'ok', uptime: process.uptime(), botRunning: agent.running, tradingMode: tradingMode.mode });
 });
 
 // Bot control: start/stop
@@ -193,12 +208,13 @@ io.on('connection', (socket) => {
 // Start server, then agent
 server.listen(PORT, () => {
   console.log(`\n  KALSHIBOT MISSION CONTROL (Agentic Architecture)`);
+  console.log(`  Mode:       ${describeTradingMode(tradingMode)}`);
   console.log(`  Dashboard:  http://localhost:${PORT}`);
   console.log(`  Skills API: http://localhost:${PORT}/api/skills`);
   console.log(`  Config: ${config.SERIES_TICKER} | MinEdge=${config.MIN_EDGE}% | MinDiv=${config.MIN_DIVERGENCE}% | MaxPos=$${config.MAX_POSITION_SIZE}\n`);
 
   // Bot does NOT auto-start — user controls via dashboard toggle
-  console.log('  Bot is IDLE. Use the dashboard toggle to start trading.\n');
+  console.log(`  Bot is IDLE. Use the dashboard toggle to start ${tradingMode.mode} trading.\n`);
 });
 
 // Graceful shutdown
