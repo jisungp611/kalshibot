@@ -21,6 +21,7 @@ Kalshibot exploits structural pricing inefficiencies between Binance spot BTC, P
 - [Performance Metrics](#performance-metrics)
 - [Technical Stack](#technical-stack)
 - [Trading Modes](#trading-modes-paper-by-default)
+- [Dashboard Access](#dashboard-access)
 - [Getting Started](#getting-started)
 - [Configuration Reference](#configuration-reference)
 - [Disclaimer](#disclaimer)
@@ -530,6 +531,18 @@ The bot starts in **paper mode** unless you say otherwise. Set `TRADING_MODE` in
 
 ---
 
+## Dashboard access
+
+The dashboard can start and stop the bot, so it is locked down:
+
+- The server listens on `127.0.0.1` by default, so only this computer can reach it. Set `HOST=0.0.0.0` only on a cloud host, and only together with `DASHBOARD_TOKEN`; otherwise the server refuses to start.
+- Every `/api` route except `/api/health`, and the live Socket.io feed, requires the dashboard token. Requests from other websites are refused (no CORS).
+- Without `DASHBOARD_TOKEN`, a new random token is generated at each start and the console prints a link like `http://localhost:3333/#token=…`. Open it once and the dashboard saves the token in your browser. Set `DASHBOARD_TOKEN` (16+ characters) in `.env` to keep the same token across restarts.
+- Scripts can send the token as `Authorization: Bearer <token>` or `X-Dashboard-Token: <token>`.
+- The Vercel `/api/state` and `/api/ml` routes require the same token and refuse all requests if `DASHBOARD_TOKEN` is not set.
+
+---
+
 ## Getting Started
 
 ### Prerequisites
@@ -560,11 +573,11 @@ Edit `.env` with your credentials and desired parameters (see [Configuration Ref
 npm start
 ```
 
-The Mission Control dashboard will be available at `http://localhost:3333`.
+Open the dashboard link printed in the console (`http://localhost:3333/#token=…`). See [Dashboard access](#dashboard-access).
 
 ### Monitoring
 
-- **Dashboard**: Open `http://localhost:3333` in any browser
+- **Dashboard**: Open the printed link, or `http://localhost:3333` if your browser already saved the token
 - **Console**: All trade executions, settlements, and engine events are logged with timestamps
 - **State**: Persisted automatically to `data/state.json`
 
@@ -590,6 +603,8 @@ The Mission Control dashboard will be available at `http://localhost:3333`.
 | `USE_KELLY_SIZING` | boolean | `true` | Enable Kelly Criterion position sizing |
 | `KELLY_FRACTION` | number | `0.25` | Fraction of full Kelly to use (0.25 = quarter-Kelly) |
 | `PORT` | number | `3333` | Dashboard server port |
+| `HOST` | string | `127.0.0.1` | Address to listen on; anything other than loopback requires `DASHBOARD_TOKEN` |
+| `DASHBOARD_TOKEN` | string | random each start | Dashboard/API access token (16+ characters) |
 
 ---
 
