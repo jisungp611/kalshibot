@@ -1,13 +1,35 @@
 const axios = require('axios');
 const crypto = require('crypto');
 const fs = require('fs');
+const { resolveTradingMode } = require('../lib/trading-mode');
+const PaperBroker = require('../lib/paper-broker');
 
 class KalshiClient {
   constructor(config, state) {
     this.config = config;
     this.state = state;
     this.privateKeyPem = null;
-    this.baseUrl = config.KALSHI_API_BASE || 'https://api.elections.kalshi.com';
+    // Config values win over the environment so callers (e.g. the read-only
+    // capture script) can pin a mode. Throws on an invalid or unconfirmed mode.
+    this.tradingMode = resolveTradingMode({
+      TRADING_MODE: config.TRADING_MODE ?? process.env.TRADING_MODE,
+      LIVE_TRADING_CONFIRM: config.LIVE_TRADING_CONFIRM ?? process.env.LIVE_TRADING_CONFIRM,
+      KALSHI_API_BASE: config.KALSHI_API_BASE,
+    });
+    this.baseUrl = this.tradingMode.apiBase;
+    this.paper = null;
+    if (this.tradingMode.mode === 'paper') {
+      const startingBalance = Number(config.PAPER_STARTING_BALANCE ?? process.env.PAPER_STARTING_BALANCE ?? 100);
+      this.paper = new PaperBroker({
+        fetchMarket: (ticker) => this.fetchMarket(ticker),
+        startingBalanceDollars: startingBalance,
+        feeRate: Number(config.KALSHI_TAKER_FEE_RATE ?? process.env.KALSHI_TAKER_FEE_RATE ?? 0.07),
+      });
+    }
+  }
+
+  get isPaper() {
+    return this.paper !== null;
   }
 
   loadPrivateKey() {
@@ -57,19 +79,31 @@ class KalshiClient {
     return axios.get(`${this.baseUrl}${apiPath}`, { ...auth, timeout: 8000 });
   }
 
+  _assertCanSend(method, apiPath) {
+    // Defense in depth: paper mode must never write to the exchange, even if
+    // some caller bypasses placeOrder()/cancelOrder().
+    if (this.isPaper && apiPath.includes('/portfolio/')) {
+      throw new Error(`Refusing ${method} ${apiPath}: TRADING_MODE=paper never sends orders to Kalshi`);
+    }
+  }
+
   async post(apiPath, body) {
+    this._assertCanSend('POST', apiPath);
     const auth = this.generateAuth('POST', apiPath);
     return axios.post(`${this.baseUrl}${apiPath}`, body, { ...auth, timeout: 8000 });
   }
 
   async delete(apiPath) {
+    this._assertCanSend('DELETE', apiPath);
     const auth = this.generateAuth('DELETE', apiPath);
     return axios.delete(`${this.baseUrl}${apiPath}`, { ...auth, timeout: 8000 });
   }
 
   async fetchBalance() {
     try {
-      const resp = await this.get('/trade-api/v2/portfolio/balance');
+      const resp = this.isPaper
+        ? { data: await this.paper.getBalance() }
+        : await this.get('/trade-api/v2/portfolio/balance');
       const totalCents = resp.data.balance;
       const reservedCents = resp.data.payout || 0;
 
@@ -121,22 +155,26 @@ class KalshiClient {
   }
 
   async placeOrder(orderData) {
+    if (this.isPaper) return this.paper.placeOrder(orderData);
     const resp = await this.post('/trade-api/v2/portfolio/orders', orderData);
     return resp.data.order;
   }
 
   async getOrder(orderId) {
+    if (this.isPaper) return this.paper.getOrder(orderId);
     const resp = await this.get(`/trade-api/v2/portfolio/orders/${orderId}`);
     return resp.data.order;
   }
 
   async cancelOrder(orderId) {
+    if (this.isPaper) return this.paper.cancelOrder(orderId);
     const resp = await this.delete(`/trade-api/v2/portfolio/orders/${orderId}`);
     return resp.data;
   }
 
   // Fetch actual positions from Kalshi (for reconciliation on startup)
   async fetchPositions(seriesTicker) {
+    if (this.isPaper) return this.paper.getPositions(seriesTicker);
     try {
       // Fetch ALL unsettled positions (ticker filter requires exact market ticker, not series)
       const apiPath = `/trade-api/v2/portfolio/positions?settlement_status=unsettled&limit=200`;

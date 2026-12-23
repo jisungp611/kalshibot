@@ -22,11 +22,27 @@ const axios = require('axios');
 const crypto = require('crypto');
 const fs = require('fs');
 
+// Trading mode guard: this legacy bot talks to Kalshi directly and has no
+// paper mode, so it only runs with TRADING_MODE=demo, or live with confirmation.
+const { resolveTradingMode, describeTradingMode } = require('./lib/trading-mode');
+let TRADING;
+try {
+  TRADING = resolveTradingMode(process.env);
+} catch (err) {
+  console.error(err.message);
+  process.exit(1);
+}
+if (TRADING.mode === 'paper') {
+  console.error('The legacy bot (kalshi-bot.js) has no paper mode. Use `npm start` for paper trading, or set TRADING_MODE=demo.');
+  process.exit(1);
+}
+console.log(`Trading mode: ${describeTradingMode(TRADING)}`);
+
 // Configuration
 const CONFIG = {
   KALSHI_API_KEY: process.env.KALSHI_API_KEY,
   KALSHI_PRIVATE_KEY_PATH: process.env.KALSHI_PRIVATE_KEY_PATH || './kalshi_private_key.pem',
-  KALSHI_API_BASE: 'https://api.elections.kalshi.com',
+  KALSHI_API_BASE: TRADING.apiBase, // from TRADING_MODE (demo or live)
 
   POLYMARKET_GAMMA_API: 'https://gamma-api.polymarket.com',
   POLYMARKET_CLOB_API: 'https://clob.polymarket.com',
