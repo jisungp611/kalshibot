@@ -9,6 +9,7 @@ const WebSocket = require('ws');
 const KalshiClient = require('../bot/kalshi');
 const { normalizeSnapshot, applyDelta, executableQuotes, hasSequenceGap } = require('../lib/kalshi-orderbook');
 const { KalshiSubscriptionManager } = require('../lib/kalshi-subscriptions');
+const { binanceEndpoints, bookTickerUrl, isGeoBlocked } = require('../lib/binance-endpoints');
 
 const seriesTicker = process.env.CAPTURE_SERIES_TICKER || process.env.SERIES_TICKER || 'KXBTC15M';
 const binanceSymbol = (process.env.CAPTURE_BINANCE_SYMBOL || 'btcusdt').toLowerCase();
@@ -70,6 +71,8 @@ let kalshiWs;
 let binanceWs;
 let kalshiRetryMs = 1000;
 let binanceRetryMs = 1000;
+const binanceEndpointList = binanceEndpoints(process.env);
+let binanceEndpointIndex = 0;
 let nextCommandId = 1;
 let bookSid = null;
 let tradeSid = null;
@@ -259,11 +262,12 @@ function connectKalshi() {
 
 function connectBinance() {
   if (stopping) return;
-  const url = `wss://stream.binance.com:9443/ws/${binanceSymbol}@bookTicker`;
+  const endpoint = binanceEndpointList[binanceEndpointIndex];
+  const url = bookTickerUrl(endpoint, binanceSymbol);
   binanceWs = new WebSocket(url);
   binanceWs.on('open', () => {
     binanceRetryMs = 1000;
-    writeEvent('connection', { service: 'binance', status: 'connected', symbol: binanceSymbol });
+    writeEvent('connection', { service: 'binance', status: 'connected', symbol: binanceSymbol, exchange: endpoint.exchange, url });
   });
   binanceWs.on('message', raw => {
     const receivedAt = Date.now();
@@ -272,7 +276,7 @@ function connectBinance() {
       const bid = Number(message.b), ask = Number(message.a);
       if (!(bid > 0 && ask >= bid)) return;
       const sourceTs = Number(message.E || message.T || receivedAt);
-      const quote = { symbol: message.s || binanceSymbol.toUpperCase(), bid, ask, bid_size: Number(message.B), ask_size: Number(message.A) };
+      const quote = { symbol: message.s || binanceSymbol.toUpperCase(), exchange: endpoint.exchange, bid, ask, bid_size: Number(message.B), ask_size: Number(message.A) };
       binancePrices.push({ sourceTsMs: sourceTs, bid, ask });
       const oldest = receivedAt - 120000;
       binancePrices = binancePrices.filter(item => item.sourceTsMs >= oldest).slice(-5000);
@@ -281,9 +285,23 @@ function connectBinance() {
       writeEvent('parse_error', { service: 'binance', error: error.message }, null, receivedAt);
     }
   });
-  binanceWs.on('error', error => writeEvent('connection_error', { service: 'binance', error: error.message }));
+  let switchEndpoint = false;
+  binanceWs.on('error', error => {
+    writeEvent('connection_error', { service: 'binance', exchange: endpoint.exchange, error: error.message });
+    if (isGeoBlocked(error) && binanceEndpointIndex < binanceEndpointList.length - 1) switchEndpoint = true;
+  });
   binanceWs.on('close', (code, reason) => {
-    writeEvent('connection', { service: 'binance', status: 'disconnected', code, reason: reason.toString() });
+    writeEvent('connection', { service: 'binance', status: 'disconnected', exchange: endpoint.exchange, code, reason: reason.toString() });
+    if (!stopping && switchEndpoint) {
+      // Blocked in this location: move on for good, and connect right away.
+      binanceEndpointIndex += 1;
+      const next = binanceEndpointList[binanceEndpointIndex];
+      writeEvent('connection', { service: 'binance', status: 'endpoint_switched', from: endpoint.exchange, to: next.exchange, reason: 'geo_blocked' });
+      console.log(`Binance ${endpoint.exchange} is blocked from this location; switching to ${next.exchange}.`);
+      binanceRetryMs = 1000;
+      setImmediate(connectBinance);
+      return;
+    }
     if (!stopping) {
       const delay = binanceRetryMs;
       binanceRetryMs = Math.min(binanceRetryMs * 2, 30000);

@@ -28,6 +28,19 @@ CAPTURE_BINANCE_SYMBOL=btcusdt
 CAPTURE_DISCOVERY_INTERVAL_MS=10000
 CAPTURE_OUTPUT_DIR=./data/captures
 CAPTURE_DURATION_MINUTES=0
+# CAPTURE_BINANCE_WS_BASE=wss://stream.binance.us:9443/ws   # pin one Binance endpoint
+```
+
+### Binance in the US and other blocked regions
+
+Binance's global stream refuses connections from some locations, including the United States, with HTTP 451. By default the collector tries global Binance first and, once it is blocked, switches to Binance.US for the rest of the run, logging an `endpoint_switched` connection event. Every `binance_book_ticker` row records its source in `payload.exchange` (`binance` or `binance_us`). Binance.US is a separate, thinner market whose BTC/USDT quotes track global Binance closely but not exactly; keep that in mind when comparing captures from different locations. Set `CAPTURE_BINANCE_WS_BASE` to pin a single endpoint.
+
+### Each run has a size limit
+
+A run stops cleanly after `CAPTURE_MAX_BYTES` (default 128 MiB), or when free disk falls to `CAPTURE_DISK_RESERVE_BYTES`. For collection over days or weeks, restart it automatically: each restart writes a new file. On Railway, set the restart policy to **Always** (see the Railway guide). Locally, run it in a loop, for example in PowerShell:
+
+```powershell
+while ($true) { npm run capture:markets; Start-Sleep -Seconds 5 }
 ```
 
 `CAPTURE_DURATION_MINUTES=0` means keep running until stopped. When running locally, keep the computer awake and process running for continuous coverage. For a cloud worker, follow [the Railway deployment guide](railway-market-capture.md). The collector reconnects to both WebSockets after disconnects and records connection errors and gaps.
