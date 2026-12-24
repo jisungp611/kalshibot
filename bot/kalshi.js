@@ -25,6 +25,10 @@ class KalshiClient {
         fetchMarket: (ticker) => this.fetchMarket(ticker),
         startingBalanceDollars: startingBalance,
         feeRate: Number(config.KALSHI_TAKER_FEE_RATE ?? process.env.KALSHI_TAKER_FEE_RATE ?? 0.07),
+        // Only the trading server sets these; other callers (capture, tests)
+        // get a throwaway in-memory account and never touch the saved one.
+        statePath: config.PAPER_STATE_PATH || null,
+        ledgerPath: config.PAPER_LEDGER_PATH || null,
       });
     }
   }

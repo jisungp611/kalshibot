@@ -286,6 +286,17 @@ class MasterAgent extends EventEmitter {
     const orderExecutor = this.registry.get('order-executor');
     this.log('Order manager started');
 
+    // Settlement checks are timers set when an order fills, so a restart loses
+    // them. Re-arm one for every open position restored from disk, or those
+    // positions would never close and would keep counting against the limits.
+    const positionManager = this.registry.get('position-manager');
+    const restored = stateManager.botState.openPositions.filter(p => p.type !== 'RECONCILED');
+    for (const pos of restored) {
+      const delay = Math.max((pos.closeTime || 0) - Date.now() + 60000, 5000);
+      setTimeout(() => positionManager.settlePositionById(pos.orderId), delay);
+    }
+    if (restored.length > 0) this.log(`Re-armed settlement for ${restored.length} restored position(s)`);
+
     // Start periodic auto-trade loops
     this._scanInterval = setInterval(() => this._runScan(), 2000);
     this._takeProfitInterval = setInterval(() => this._runTakeProfit(), 3000);

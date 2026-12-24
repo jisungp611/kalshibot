@@ -46,6 +46,9 @@ const config = {
   TRADING_MODE: tradingMode.mode,
   LIVE_TRADING_CONFIRM: process.env.LIVE_TRADING_CONFIRM,
   PAPER_STARTING_BALANCE: process.env.PAPER_STARTING_BALANCE,
+  // The paper account and its trade ledger survive restarts (paper mode only).
+  PAPER_STATE_PATH: process.env.PAPER_STATE_PATH || path.join(__dirname, 'data', 'paper', 'account.json'),
+  PAPER_LEDGER_PATH: process.env.PAPER_LEDGER_PATH || path.join(__dirname, 'data', 'paper', 'ledger.jsonl'),
   KALSHI_API_KEY: process.env.KALSHI_API_KEY,
   KALSHI_PRIVATE_KEY_PATH: process.env.KALSHI_PRIVATE_KEY_PATH || './kalshi_private_key.pem',
   // Leave unset to let TRADING_MODE pick the production or demo API.
@@ -231,8 +234,23 @@ server.listen(PORT, dashboardAuth.host, () => {
   }
   console.log(`  Config: ${config.SERIES_TICKER} | MinEdge=${config.MIN_EDGE}% | MinDiv=${config.MIN_DIVERGENCE}% | MaxPos=$${config.MAX_POSITION_SIZE}\n`);
 
-  // Bot does NOT auto-start — user controls via dashboard toggle
-  console.log(`  Bot is IDLE. Use the dashboard toggle to start ${tradingMode.mode} trading.\n`);
+  // Auto-start is allowed in paper mode only: real-money modes always wait
+  // for someone to press start on the dashboard.
+  const wantAutostart = /^(1|true|yes)$/i.test(process.env.PAPER_AUTOSTART || '');
+  if (wantAutostart && tradingMode.mode === 'paper') {
+    console.log('  PAPER_AUTOSTART is on: starting paper trading now.\n');
+    agent.start()
+      .then(() => io.emit('bot:status', { running: true }))
+      .catch((err) => {
+        console.error('[Server] Paper auto-start failed:', err.message);
+        io.emit('bot:status', { running: false, error: err.message });
+      });
+  } else {
+    if (wantAutostart) {
+      console.log(`  PAPER_AUTOSTART ignored: it only applies to paper mode, not ${tradingMode.mode}.`);
+    }
+    console.log(`  Bot is IDLE. Use the dashboard toggle to start ${tradingMode.mode} trading.\n`);
+  }
 });
 
 // Graceful shutdown
